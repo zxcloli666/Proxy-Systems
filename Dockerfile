@@ -7,14 +7,14 @@
 #   docker build --target tor-proxy -t tor-proxy .
 #
 # Two builders on purpose:
-#   `builder`        — alpine/musl, builds intermediate-proxy and tor-proxy.
-#   `builder-simple` — debian/glibc, builds the two proxies that carry wreq
-#                      impersonation. wreq pulls BoringSSL, whose bindgen step
-#                      needs to dlopen libclang — impossible in a static musl
-#                      build.
+#   `builder`        — alpine/musl, builds tor-proxy.
+#   `builder-simple` — debian/glibc, builds the proxies that carry wreq
+#                      impersonation (simple-proxy, simple-ipv6-proxy,
+#                      intermediate-proxy). wreq pulls BoringSSL, whose bindgen
+#                      step needs to dlopen libclang — impossible in a static
+#                      musl build.
 
 FROM mirror.gcr.io/library/rust:1.99.1-alpine3.24 AS builder
-# gcc: mlua `vendored` compiles Lua 5.4 C sources via the cc crate.
 RUN apk add --no-cache musl-dev cmake make perl gcc
 WORKDIR /build
 
@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && echo "fn main(){}" > intermediate-proxy/src/main.rs \
     && echo "fn main(){}" > tor-proxy/src/main.rs \
     && touch proxy-common/src/lib.rs \
-    && cargo build --release --bins --workspace --exclude simple-proxy --exclude simple-ipv6-proxy || true
+    && cargo build --release -p tor-proxy || true
 
 # === Layer 2: real source build ===
 # Copy actual source. `target/` from Layer 1 is preserved in the image
@@ -46,14 +46,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch proxy-common/src/lib.rs \
-          intermediate-proxy/src/main.rs \
-          tor-proxy/src/main.rs \
-    && cargo build --release --bins --workspace --exclude simple-proxy --exclude simple-ipv6-proxy \
+    touch proxy-common/src/lib.rs tor-proxy/src/main.rs \
+    && cargo build --release -p tor-proxy \
     && mkdir -p /out \
-    && cp target/release/intermediate-proxy \
-          target/release/tor-proxy \
-          /out/
+    && cp target/release/tor-proxy /out/
 
 FROM mirror.gcr.io/library/rust:1.99.1-bookworm AS builder-simple
 RUN apt-get update \
@@ -77,15 +73,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && echo "fn main(){}" > intermediate-proxy/src/main.rs \
     && echo "fn main(){}" > tor-proxy/src/main.rs \
     && touch proxy-common/src/lib.rs \
-    && cargo build --release -p simple-proxy -p simple-ipv6-proxy || true
+    && cargo build --release -p simple-proxy -p simple-ipv6-proxy -p intermediate-proxy || true
 
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    touch proxy-common/src/lib.rs simple-proxy/src/main.rs simple-ipv6-proxy/src/main.rs \
-    && cargo build --release -p simple-proxy -p simple-ipv6-proxy \
+    touch proxy-common/src/lib.rs simple-proxy/src/main.rs simple-ipv6-proxy/src/main.rs intermediate-proxy/src/main.rs \
+    && cargo build --release -p simple-proxy -p simple-ipv6-proxy -p intermediate-proxy \
     && mkdir -p /out \
-    && cp target/release/simple-proxy target/release/simple-ipv6-proxy /out/
+    && cp target/release/simple-proxy target/release/simple-ipv6-proxy target/release/intermediate-proxy /out/
 
 # === Runtime images ===
 
@@ -103,9 +99,12 @@ RUN apt-get update \
 COPY --from=builder-simple /out/simple-ipv6-proxy /usr/local/bin/
 CMD ["simple-ipv6-proxy"]
 
-FROM alpine:3.21 AS intermediate-proxy
-RUN apk add --no-cache ca-certificates && mkdir -p /var/cache/acme
-COPY --from=builder /out/intermediate-proxy /usr/local/bin/
+FROM debian:12-slim AS intermediate-proxy
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /var/cache/acme
+COPY --from=builder-simple /out/intermediate-proxy /usr/local/bin/
 VOLUME ["/var/cache/acme"]
 CMD ["intermediate-proxy"]
 

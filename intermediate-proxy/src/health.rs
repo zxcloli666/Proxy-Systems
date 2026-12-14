@@ -23,6 +23,7 @@ fn tier_counts(state: &AppState) -> serde_json::Value {
         routes.push(serde_json::json!({
             "name": r.name,
             "selector": format!("{:?}", r.selector),
+            "emulation": r.emulation.as_deref().unwrap_or(crate::upstream::DEFAULT_EMULATION),
             "healthy": c[0],
             "slow": c[1],
             "failed": c[2],

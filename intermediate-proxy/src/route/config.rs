@@ -72,6 +72,7 @@ pub struct RouteDef {
     /// Proxies carrying any of these tags are never eligible for this route
     /// (excluded from the plan and the fatal fallback).
     pub exclude_tags: Vec<String>,
+    pub emulation: Option<String>,
     pub selector: Selector,
     pub hedge: HedgeCfg,
     pub max_attempts: usize,
@@ -113,6 +114,7 @@ struct Defaults {
     prefer_non_reserve: bool,
     prefer_tags: Vec<String>,
     exclude_tags: Vec<String>,
+    emulation: Option<String>,
     default_ban_ms: u64,
     selector: Selector,
     hedge: HedgeCfg,
@@ -256,6 +258,7 @@ fn parse_defaults(cfg: &Table) -> Defaults {
                 prefer_non_reserve: true,
                 prefer_tags: Vec::new(),
                 exclude_tags: Vec::new(),
+                emulation: None,
                 default_ban_ms: 5 * 60_000,
                 selector: Selector::BestLatency,
                 hedge: HedgeCfg {
@@ -279,6 +282,7 @@ fn parse_defaults(cfg: &Table) -> Defaults {
         prefer_non_reserve: get_bool(&d, "prefer_non_reserve", true),
         prefer_tags: get_string_list(&d, "prefer_tags"),
         exclude_tags: get_string_list(&d, "exclude_tags"),
+        emulation: get_string(&d, "emulation"),
         default_ban_ms: get_u64(&d, "default_ban_ms", 5 * 60_000),
         selector: parse_selector(&d, &Selector::BestLatency),
         hedge: parse_hedge(&d, &base_hedge),
@@ -355,6 +359,20 @@ pub fn parse_router_config(_lua: &Lua, cfg: &Table) -> Result<RouterConfig, Stri
             Ok(Value::Table(_)) => get_string_list(&route, "exclude_tags"),
             _ => defaults.exclude_tags.clone(),
         };
+        let emulation = get_string(&route, "emulation")
+            .or_else(|| defaults.emulation.clone())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(ref profile) = emulation {
+            if !crate::upstream::is_known_emulation(profile) {
+                tracing::warn!(
+                    route = %name,
+                    requested = %profile,
+                    fallback = crate::upstream::DEFAULT_EMULATION,
+                    "unknown route emulation profile"
+                );
+            }
+        }
 
         let selector = parse_selector(&route, &defaults.selector);
         let hedge = parse_hedge(&route, &defaults.hedge);
@@ -373,6 +391,7 @@ pub fn parse_router_config(_lua: &Lua, cfg: &Table) -> Result<RouterConfig, Stri
             pool_any_tags,
             prefer_tags,
             exclude_tags,
+            emulation,
             selector,
             hedge,
             max_attempts: get_usize(&route, "max_attempts", defaults.max_attempts).max(1),
@@ -405,4 +424,31 @@ pub fn parse_router_config(_lua: &Lua, cfg: &Table) -> Result<RouterConfig, Stri
         return Err("config.routes is empty".into());
     }
     Ok(RouterConfig { routes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_route_and_default_emulation() {
+        let lua = Lua::new();
+        let cfg: Table = lua
+            .load(
+                r#"
+                return {
+                  defaults = { emulation = "firefox_139" },
+                  routes = {
+                    { name = "mobile", match = { host = "api-mobile.soundcloud.com" }, emulation = "okhttp_5" },
+                    { name = "default", match = { host = "*" } },
+                  },
+                }
+                "#,
+            )
+            .eval()
+            .unwrap();
+        let parsed = parse_router_config(&lua, &cfg).unwrap();
+        assert_eq!(parsed.routes[0].emulation.as_deref(), Some("okhttp_5"));
+        assert_eq!(parsed.routes[1].emulation.as_deref(), Some("firefox_139"));
+    }
 }

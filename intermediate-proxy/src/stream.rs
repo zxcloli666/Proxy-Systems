@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
-use crate::forward::{describe_reqwest_error, send_to_upstream};
+use crate::forward::{describe_error, send_to_upstream};
 use crate::proxy::ProxyPool;
 use crate::route::config::RouteDef;
 use crate::route::state::{entry_tier, Tier};
@@ -52,7 +52,7 @@ const SKIP_RESPONSE_HEADERS: &[&str] = &[
     "x-frame-options",
 ];
 
-pub fn is_html_response(headers: &reqwest::header::HeaderMap) -> bool {
+pub fn is_html_response(headers: &wreq::header::HeaderMap) -> bool {
     headers
         .get("content-type")
         .and_then(|v| v.to_str().ok())
@@ -66,7 +66,7 @@ pub fn is_html_response(headers: &reqwest::header::HeaderMap) -> bool {
 /// Whether a broken stream can be resumed against another proxy (cacheable /
 /// media GET). The proxy decides this itself — it isn't Lua-configurable, the
 /// streaming layer already knows what's safe to resume with a `Range`.
-pub fn can_recover_stream(req_headers: &HeaderMap, response: &reqwest::Response) -> bool {
+pub fn can_recover_stream(req_headers: &HeaderMap, response: &wreq::Response) -> bool {
     let has_cache_headers = req_headers.contains_key("cache-control")
         || req_headers.contains_key("pragma")
         || req_headers.contains_key("if-none-match")
@@ -80,7 +80,7 @@ pub fn can_recover_stream(req_headers: &HeaderMap, response: &reqwest::Response)
     has_cache_headers || is_media
 }
 
-fn copy_headers(status: StatusCode, resp_headers: &reqwest::header::HeaderMap) -> http::response::Builder {
+fn copy_headers(status: StatusCode, resp_headers: &wreq::header::HeaderMap) -> http::response::Builder {
     let mut builder = Response::builder().status(status);
     let hdrs = builder.headers_mut().unwrap();
     for (name, value) in cors_headers() {
@@ -88,7 +88,12 @@ fn copy_headers(status: StatusCode, resp_headers: &reqwest::header::HeaderMap) -
     }
     for (name, value) in resp_headers.iter() {
         if !SKIP_RESPONSE_HEADERS.contains(&name.as_str()) {
-            hdrs.append(name.clone(), value.clone());
+            if let (Ok(n), Ok(v)) = (
+                axum::http::header::HeaderName::from_bytes(name.as_str().as_bytes()),
+                HeaderValue::from_bytes(value.as_bytes()),
+            ) {
+                hdrs.append(n, v);
+            }
         }
     }
     builder
@@ -98,7 +103,7 @@ fn copy_headers(status: StatusCode, resp_headers: &reqwest::header::HeaderMap) -
 /// route enabled `capture_body_bytes`, so we already read the whole body).
 pub fn buffered_response(
     status: StatusCode,
-    resp_headers: &reqwest::header::HeaderMap,
+    resp_headers: &wreq::header::HeaderMap,
     body: Bytes,
 ) -> Response {
     copy_headers(status, resp_headers)
@@ -110,7 +115,7 @@ pub fn buffered_response(
 /// mid-stream failure when `can_recover`.
 #[allow(clippy::too_many_arguments)]
 pub async fn build_streaming_response(
-    response: reqwest::Response,
+    response: wreq::Response,
     pool: Arc<ProxyPool>,
     route: Arc<RouteDef>,
     used_url: String,
@@ -120,7 +125,7 @@ pub async fn build_streaming_response(
     can_recover: bool,
     mut tried: HashSet<String>,
 ) -> Response {
-    let status = response.status();
+    let status = StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let resp_headers = response.headers().clone();
     let builder = copy_headers(status, &resp_headers);
 
@@ -132,7 +137,7 @@ pub async fn build_streaming_response(
     let timeout = Duration::from_millis(route.timeout_ms);
 
     tokio::spawn(async move {
-        let mut stream: BoxStream<'static, Result<Bytes, reqwest::Error>> =
+        let mut stream: BoxStream<'static, Result<Bytes, wreq::Error>> =
             Box::pin(response.bytes_stream());
         let mut total_bytes: u64 = 0;
         let mut current_url = used_url;
@@ -146,7 +151,7 @@ pub async fn build_streaming_response(
                     }
                 }
                 Some(Err(e)) => {
-                    let reason = describe_reqwest_error(&e);
+                    let reason = describe_error(&e);
                     error!(
                         "stream error on {} after {} bytes: {}",
                         sanitize_url(&current_url),
@@ -190,6 +195,7 @@ pub async fn build_streaming_response(
                             timeout,
                             send_to_upstream(
                                 &next.upstream,
+                                route.emulation.as_deref(),
                                 &method,
                                 &rh,
                                 original_body.clone(),
@@ -213,7 +219,7 @@ pub async fn build_streaming_response(
                                     next.global.success_count.fetch_add(1, Ordering::Relaxed);
                                     let mut ns: BoxStream<
                                         'static,
-                                        Result<Bytes, reqwest::Error>,
+                                        Result<Bytes, wreq::Error>,
                                     > = Box::pin(rr.bytes_stream());
                                     if rs == 200 && total_bytes > 0 {
                                         let mut skipped: u64 = 0;
@@ -254,7 +260,7 @@ pub async fn build_streaming_response(
                                 }
                             }
                             Ok(Err(re)) => {
-                                let r = describe_reqwest_error(&re);
+                                let r = describe_error(&re);
                                 warn!(
                                     "recovery {} failed in {}ms: {}",
                                     sanitize_url(&next.url),

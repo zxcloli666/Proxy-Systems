@@ -68,8 +68,15 @@ pub async fn run_route_prober(
 
                 tokio::spawn(async move {
                     let _permit = permit;
-                    match probe_request(&entry.upstream, &probe_url, timeout, cap, &probe_headers)
-                        .await
+                    match probe_request(
+                        &entry.upstream,
+                        route.emulation.as_deref(),
+                        &probe_url,
+                        timeout,
+                        cap,
+                        &probe_headers,
+                    )
+                    .await
                     {
                         Ok(reply) => {
                             let outcome = if has_classify {
@@ -167,7 +174,7 @@ pub async fn run_transport_prober(
             let url = probe_url.clone();
             tokio::spawn(async move {
                 let _permit = permit;
-                match probe_request(&entry.upstream, &url, timeout, 0, &[]).await {
+                match probe_request(&entry.upstream, None, &url, timeout, 0, &[]).await {
                     Ok(reply) => {
                         if entry.clear_transport_fatal() {
                             info!(

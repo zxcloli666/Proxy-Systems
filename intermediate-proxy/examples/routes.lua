@@ -13,6 +13,9 @@
 --   exclude_tags  {..} — proxies with any of these tags are never eligible for
 --                 this route (also excluded from the fatal fallback). Settable
 --                 in `defaults`; override per route with `{}`.
+--   emulation     wreq TLS/HTTP2 profile for SOCKS5/HTTP proxies (e.g.
+--                 "chrome_137", "okhttp_5"). Defaults to "chrome_137".
+--                 Settable in `defaults` and overridable per route.
 --   selector      "best_latency" | "round_robin" | "random"
 --                 | "sticky_by_header" (+ sticky_header) | "hedge"
 --   hedge         { max_parallel = N, delay_ms = N }   (selector="hedge")

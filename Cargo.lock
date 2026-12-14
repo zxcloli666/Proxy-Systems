@@ -1390,7 +1390,6 @@ dependencies = [
  "parking_lot",
  "proxy-common",
  "regex",
- "reqwest",
  "rustls",
  "rustls-acme",
  "serde",
@@ -1401,6 +1400,8 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url",
+ "wreq",
+ "wreq-util",
 ]
 
 [[package]]
@@ -2824,6 +2825,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-socks"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7e2948f60dbe26b35f2c7fb74ac2854c1fddded0fe9d7548fcc674a246f7615"
+dependencies = [
+ "either",
+ "futures-util",
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
 name = "tokio-stream"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3574,6 +3587,7 @@ dependencies = [
  "system-configuration 0.6.1",
  "tokio",
  "tokio-boring2",
+ "tokio-socks",
  "tokio-util",
  "tower",
  "tower-service",

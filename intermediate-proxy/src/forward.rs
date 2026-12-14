@@ -5,11 +5,7 @@ use std::time::Duration;
 
 use crate::upstream::{Upstream, UpstreamKind};
 
-/// Walk the `source()` chain of a reqwest error into a single dense string.
-/// reqwest's top-level Display is just "error sending request for url (...)";
-/// the real cause (Connection refused / dns error / handshake failure / reset)
-/// lives deeper in the chain.
-pub fn describe_reqwest_error(err: &reqwest::Error) -> String {
+pub fn describe_error(err: &wreq::Error) -> String {
     use std::error::Error;
     let mut parts: Vec<String> = Vec::new();
     let mut current: Option<&dyn Error> = Some(err as &dyn Error);
@@ -26,20 +22,21 @@ pub fn describe_reqwest_error(err: &reqwest::Error) -> String {
     parts.join(" → ")
 }
 
-/// Dispatch a single upstream request based on the upstream kind.
 pub async fn send_to_upstream(
     upstream: &Upstream,
+    emulation: Option<&str>,
     method: &Method,
     headers: &HeaderMap,
     body: Bytes,
     extra_headers: Option<&HeaderMap>,
-) -> Result<reqwest::Response, reqwest::Error> {
+) -> Result<wreq::Response, wreq::Error> {
     match &upstream.kind {
         UpstreamKind::Endpoint { url, client } => {
             crate::upstream::endpoint::forward(client, url, method, headers, body, extra_headers)
                 .await
         }
-        UpstreamKind::HttpProxy { client } => {
+        UpstreamKind::HttpProxy { proxy_url, clients } => {
+            let client = Upstream::proxied_client(proxy_url, clients, emulation);
             let target_url = proxy_common::target::decode_target(
                 headers
                     .get("x-target")
@@ -48,7 +45,7 @@ pub async fn send_to_upstream(
             )
             .unwrap_or_default();
             crate::upstream::http_proxy::forward(
-                client,
+                &client,
                 &target_url,
                 method,
                 headers,
@@ -57,7 +54,8 @@ pub async fn send_to_upstream(
             )
             .await
         }
-        UpstreamKind::Socks5 { client } => {
+        UpstreamKind::Socks5 { proxy_url, clients } => {
+            let client = Upstream::proxied_client(proxy_url, clients, emulation);
             let target_url = proxy_common::target::decode_target(
                 headers
                     .get("x-target")
@@ -66,7 +64,7 @@ pub async fn send_to_upstream(
             )
             .unwrap_or_default();
             crate::upstream::socks::forward(
-                client,
+                &client,
                 &target_url,
                 method,
                 headers,
@@ -84,10 +82,9 @@ pub struct ProbeReply {
     pub body_preview: Option<String>,
 }
 
-/// Issue a synthetic GET to `probe_url` through `upstream`, reading at most
-/// `capture_bytes` of the body for the classifier.
 pub async fn probe_request(
     upstream: &Upstream,
+    emulation: Option<&str>,
     probe_url: &str,
     timeout: Duration,
     capture_bytes: usize,
@@ -110,12 +107,12 @@ pub async fn probe_request(
 
     let resp = match tokio::time::timeout(
         timeout,
-        send_to_upstream(upstream, &Method::GET, &headers, Bytes::new(), None),
+        send_to_upstream(upstream, emulation, &Method::GET, &headers, Bytes::new(), None),
     )
     .await
     {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => return Err(describe_reqwest_error(&e)),
+        Ok(Err(e)) => return Err(describe_error(&e)),
         Err(_) => return Err(format!("timeout {}ms", timeout.as_millis())),
     };
 

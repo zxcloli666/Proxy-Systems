@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, warn};
 
-use crate::forward::{describe_reqwest_error, send_to_upstream};
+use crate::forward::{describe_error, send_to_upstream};
 use crate::lua::{ExhaustedVerdict, HookCtx, HookRes, LuaPool, RequestMods, ResponseVerdict};
 use crate::proxy::{is_transport_fatal_reason, Entry, ProxyPool};
 use crate::route::config::{RouteDef, Selector};
@@ -52,7 +52,7 @@ fn header_pairs(h: &HeaderMap) -> Vec<(String, String)> {
     v
 }
 
-fn resp_header_pairs(h: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
+fn resp_header_pairs(h: &wreq::header::HeaderMap) -> Vec<(String, String)> {
     let mut v = Vec::with_capacity(h.len());
     for (k, val) in h.iter() {
         if let Ok(s) = val.to_str() {
@@ -104,7 +104,7 @@ fn apply_request_mods(headers: &mut HeaderMap, mods: &RequestMods) {
     }
 }
 
-async fn buffer_failed(resp: reqwest::Response) -> FailedResponse {
+async fn buffer_failed(resp: wreq::Response) -> FailedResponse {
     let status =
         StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let content_type = resp
@@ -200,13 +200,13 @@ fn record_failure(
 
 enum AttemptOk {
     Stream {
-        resp: reqwest::Response,
+        resp: wreq::Response,
         url: String,
         recover: bool,
     },
     Buffered {
         status: StatusCode,
-        headers: reqwest::header::HeaderMap,
+        headers: wreq::header::HeaderMap,
         body: Bytes,
     },
     GiveUp {
@@ -235,7 +235,14 @@ async fn run_attempt(
     let start = Instant::now();
     let result = tokio::time::timeout(
         timeout,
-        send_to_upstream(&entry.upstream, &req.method, base_headers, req.body.clone(), None),
+        send_to_upstream(
+            &entry.upstream,
+            route.emulation.as_deref(),
+            &req.method,
+            base_headers,
+            req.body.clone(),
+            None,
+        ),
     )
     .await;
     let elapsed = start.elapsed().as_millis() as u64;
@@ -243,8 +250,8 @@ async fn run_attempt(
     let resp = match result {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => {
-            let reason = describe_reqwest_error(&e);
-            // Connect-phase failure (incl. connect timeout: reqwest's
+            let reason = describe_error(&e);
+            // Connect-phase failure (incl. connect timeout: wreq's
             // connect_timeout fires before our overall budget) = the proxy
             // itself is down/cut → globally fatal. A post-connect error is
             // not the proxy's reachability.
@@ -286,7 +293,7 @@ async fn run_attempt(
             Ok(b) if b.len() > MAX_CAPTURE_BUFFER => b.slice(0..MAX_CAPTURE_BUFFER),
             Ok(b) => b,
             Err(e) => {
-                let reason = describe_reqwest_error(&e);
+                let reason = describe_error(&e);
                 record_failure(entry, route, Some(elapsed), &reason, None, false);
                 return Err(AttemptErr::Next { failed: None });
             }
@@ -441,7 +448,7 @@ async fn run_attempt(
     }
 }
 
-fn is_html_ct(h: &reqwest::header::HeaderMap) -> bool {
+fn is_html_ct(h: &wreq::header::HeaderMap) -> bool {
     h.get("content-type")
         .and_then(|v| v.to_str().ok())
         .map(|ct| {
@@ -824,6 +831,7 @@ async fn try_fatal(
             timeout,
             send_to_upstream(
                 &entry.upstream,
+                route.emulation.as_deref(),
                 &req.method,
                 base_headers,
                 req.body.clone(),
