@@ -18,7 +18,9 @@ pub struct UpstreamResponse {
 }
 
 fn parse_profile(name: &str) -> Option<wreq_util::Emulation> {
-    serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    let profile: wreq_util::Profile =
+        serde_json::from_value(serde_json::Value::String(name.to_string())).ok()?;
+    Some(wreq_util::Emulation::builder().profile(profile).build())
 }
 
 impl Outbound {

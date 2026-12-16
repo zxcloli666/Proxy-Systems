@@ -29,6 +29,7 @@ pub async fn serve(
     staging: bool,
     app: Router,
 ) {
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     if let Err(e) = tokio::fs::create_dir_all(&cache_dir).await {
