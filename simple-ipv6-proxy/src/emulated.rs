@@ -26,7 +26,9 @@ pub struct Emulator {
 }
 
 fn parse_profile(name: &str) -> Option<wreq_util::Emulation> {
-    serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    let profile: wreq_util::Profile =
+        serde_json::from_value(serde_json::Value::String(name.to_string())).ok()?;
+    Some(wreq_util::Emulation::builder().profile(profile).build())
 }
 
 impl Emulator {
@@ -74,11 +76,11 @@ impl Emulator {
         } = hop;
 
         let mut builder = wreq::Client::builder()
-            .emulation(self.emulation)
+            .emulation(self.emulation.clone())
             .redirect(wreq::redirect::Policy::none())
             .timeout(request_timeout)
             .connect_timeout(connect_timeout)
-            .resolve_to_addrs(host, &[SocketAddr::V6(target)]);
+            .resolve_to_addrs(host.to_owned(), [SocketAddr::V6(target)]);
 
         if let Some(src) = source {
             builder = builder.local_address(src);

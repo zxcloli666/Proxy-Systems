@@ -23,6 +23,7 @@ use crate::subnet::Subnet;
 async fn main() {
     init_tracing("info");
 
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let port = port_from_env(8080);

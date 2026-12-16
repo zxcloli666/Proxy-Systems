@@ -9,7 +9,7 @@ use wreq::Client;
 
 pub const DEFAULT_EMULATION: &str = "chrome_137";
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum UpstreamKind {
     Endpoint {
         url: String,
@@ -25,6 +25,24 @@ pub enum UpstreamKind {
     },
 }
 
+impl std::fmt::Debug for UpstreamKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Endpoint { url, .. } => f.debug_struct("Endpoint").field("url", url).finish(),
+            Self::HttpProxy { proxy_url, clients } => f
+                .debug_struct("HttpProxy")
+                .field("proxy_url", proxy_url)
+                .field("clients", &clients.len())
+                .finish(),
+            Self::Socks5 { proxy_url, clients } => f
+                .debug_struct("Socks5")
+                .field("proxy_url", proxy_url)
+                .field("clients", &clients.len())
+                .finish(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Upstream {
     pub kind: UpstreamKind,
@@ -35,7 +53,9 @@ pub fn is_known_emulation(name: &str) -> bool {
 }
 
 fn parse_emulation_value(name: &str) -> Option<wreq_util::Emulation> {
-    serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    let profile: wreq_util::Profile =
+        serde_json::from_value(serde_json::Value::String(name.to_string())).ok()?;
+    Some(wreq_util::Emulation::builder().profile(profile).build())
 }
 
 pub fn resolve_emulation(requested: Option<&str>) -> (String, wreq_util::Emulation) {

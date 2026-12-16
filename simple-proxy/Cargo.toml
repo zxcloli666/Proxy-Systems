@@ -13,5 +13,5 @@ http = { workspace = true }
 url = { workspace = true }
 futures = "0.3"
 serde_json = "1"
-wreq = { version = "5", features = ["stream"] }
-wreq-util = { version = "2", features = ["emulation-serde"] }
+wreq = { version = "6.0.0-rc.31", features = ["stream"] }
+wreq-util = { version = "3.0.0-rc.14", features = ["emulation-serde"] }

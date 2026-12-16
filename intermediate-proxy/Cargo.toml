@@ -6,8 +6,8 @@ edition = "2021"
 [dependencies]
 proxy-common = { path = "../proxy-common" }
 axum = { workspace = true }
-wreq = { version = "5", features = ["stream", "socks", "gzip", "brotli"] }
-wreq-util = { version = "2", features = ["emulation-serde"] }
+wreq = { version = "6.0.0-rc.31", features = ["stream", "socks", "gzip", "brotli"] }
+wreq-util = { version = "3.0.0-rc.14", features = ["emulation-serde"] }
 tokio = { workspace = true }
 tracing = { workspace = true }
 bytes = { workspace = true }
