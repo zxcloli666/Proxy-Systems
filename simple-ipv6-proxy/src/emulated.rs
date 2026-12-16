@@ -80,7 +80,7 @@ impl Emulator {
             .redirect(wreq::redirect::Policy::none())
             .timeout(request_timeout)
             .connect_timeout(connect_timeout)
-            .resolve_to_addrs(host, [SocketAddr::V6(target)]);
+            .resolve_to_addrs(host.to_owned(), [SocketAddr::V6(target)]);
 
         if let Some(src) = source {
             builder = builder.local_address(src);
