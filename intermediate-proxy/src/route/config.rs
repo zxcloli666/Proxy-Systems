@@ -338,18 +338,10 @@ pub fn parse_router_config(_lua: &Lua, cfg: &Table) -> Result<RouterConfig, Stri
         let name = get_string(&route, "name").unwrap_or_else(|| format!("route-{idx}"));
         let matcher = parse_matcher(&route).map_err(|e| format!("route '{name}': {e}"))?;
 
-        let pool_all_tags;
-        let pool_any_tags;
-        match route.get::<Value>("pool") {
-            Ok(Value::Table(p)) => {
-                pool_all_tags = get_string_list(&p, "tags");
-                pool_any_tags = get_string_list(&p, "any_tags");
-            }
-            _ => {
-                pool_all_tags = Vec::new();
-                pool_any_tags = Vec::new();
-            }
-        }
+        let (pool_all_tags, pool_any_tags) = match route.get::<Value>("pool") {
+            Ok(Value::Table(p)) => (get_string_list(&p, "tags"), get_string_list(&p, "any_tags")),
+            _ => (Vec::new(), Vec::new()),
+        };
 
         let prefer_tags = match route.get::<Value>("prefer_tags") {
             Ok(Value::Table(_)) => get_string_list(&route, "prefer_tags"),

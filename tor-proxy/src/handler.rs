@@ -64,13 +64,11 @@ pub async fn proxy_handler(State(state): State<HandlerState>, req: Request<Body>
         Err(_) => return text_response(StatusCode::BAD_REQUEST, "Failed to read request body"),
     };
 
-    let target_parsed = match Url::parse(&target_url) {
-        Ok(u) => u,
-        Err(_) => return text_response(StatusCode::BAD_REQUEST, "Invalid target URL"),
-    };
+    if Url::parse(&target_url).is_err() {
+        return text_response(StatusCode::BAD_REQUEST, "Invalid target URL");
+    }
 
-    // Prepare headers for the target
-    let filtered = filter_request_headers(&headers, target_parsed.host_str().unwrap_or(""));
+    let filtered = filter_request_headers(&headers);
     let header_pairs: Vec<(String, String)> = filtered
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))

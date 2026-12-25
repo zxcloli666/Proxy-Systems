@@ -287,4 +287,60 @@ mod tests {
         assert!(!lower.contains("wrong.example"), "{raw}");
         assert!(lower.contains("accept-encoding: identity\r\n"), "{raw}");
     }
+
+    #[tokio::test]
+    async fn proxied_request_strips_hop_by_hop_and_derives_host_from_target() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(read_request_head(listener));
+
+        let up = parse_upstream(&format!("forward://{addr}"));
+        let UpstreamKind::HttpProxy { proxy_url, clients } = &up.kind else {
+            panic!("expected HttpProxy");
+        };
+        let client = Upstream::proxied_client(proxy_url, clients, None);
+
+        let mut headers = HeaderMap::new();
+        headers.insert("host", HeaderValue::from_static("proxy.internal:8080"));
+        headers.insert("connection", HeaderValue::from_static("keep-alive, x-hop"));
+        headers.insert("x-hop", HeaderValue::from_static("secret"));
+        headers.insert("keep-alive", HeaderValue::from_static("timeout=5"));
+        headers.insert("proxy-connection", HeaderValue::from_static("keep-alive"));
+        headers.insert("transfer-encoding", HeaderValue::from_static("chunked"));
+        headers.insert("upgrade", HeaderValue::from_static("h2c"));
+        headers.insert("te", HeaderValue::from_static("gzip"));
+        headers.insert("content-length", HeaderValue::from_static("11"));
+        headers.insert("content-type", HeaderValue::from_static("application/json"));
+
+        let resp = http_proxy::forward(
+            &client,
+            "http://example.com:8080/api",
+            &Method::POST,
+            &headers,
+            Bytes::from_static(b"{\"ok\":true}"),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+
+        let raw = server.await.unwrap();
+        let lower = raw.to_ascii_lowercase();
+        assert!(lower.contains("host: example.com:8080\r\n"), "{raw}");
+        assert_eq!(lower.matches("\r\nhost:").count(), 1, "{raw}");
+        assert!(!lower.contains("proxy.internal"), "{raw}");
+        assert!(!lower.contains("\r\nconnection:"), "{raw}");
+        assert!(!lower.contains("\r\nx-hop:"), "{raw}");
+        assert!(!lower.contains("\r\nkeep-alive:"), "{raw}");
+        assert!(!lower.contains("\r\nproxy-connection:"), "{raw}");
+        assert!(!lower.contains("\r\ntransfer-encoding:"), "{raw}");
+        assert!(!lower.contains("\r\nupgrade:"), "{raw}");
+        assert!(!lower.contains("\r\nte:"), "{raw}");
+        assert!(
+            lower.contains("content-type: application/json\r\n"),
+            "{raw}"
+        );
+        assert!(lower.contains("content-length: 11\r\n"), "{raw}");
+        assert_eq!(lower.matches("\r\ncontent-length:").count(), 1, "{raw}");
+    }
 }

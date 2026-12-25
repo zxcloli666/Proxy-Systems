@@ -1,7 +1,6 @@
 use axum::http::{HeaderMap, Method};
 use bytes::Bytes;
 use proxy_common::headers::filter_request_headers;
-use url::Url;
 use wreq::Client;
 
 pub async fn forward(
@@ -12,12 +11,7 @@ pub async fn forward(
     body: Bytes,
     extra_headers: Option<&HeaderMap>,
 ) -> Result<wreq::Response, wreq::Error> {
-    let host = Url::parse(target_url)
-        .ok()
-        .and_then(|u| u.host_str().map(|h| h.to_string()))
-        .unwrap_or_default();
-
-    let mut filtered = filter_request_headers(headers, &host);
+    let mut filtered = filter_request_headers(headers);
 
     if let Some(extra) = extra_headers {
         for (name, value) in extra.iter() {

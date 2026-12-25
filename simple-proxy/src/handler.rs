@@ -54,12 +54,11 @@ pub async fn proxy_handler(State(state): State<AppState>, req: Request<Body>) ->
 
     info!("Proxying {} to {}", method, target_url);
 
-    let target_parsed = match Url::parse(&target_url) {
-        Ok(u) => u,
-        Err(_) => return text_response(StatusCode::BAD_REQUEST, "Invalid target URL"),
-    };
+    if Url::parse(&target_url).is_err() {
+        return text_response(StatusCode::BAD_REQUEST, "Invalid target URL");
+    }
 
-    let filtered_headers = filter_request_headers(&headers, target_parsed.host_str().unwrap_or(""));
+    let filtered_headers = filter_request_headers(&headers);
 
     // Collect request body
     let body_bytes = match axum::body::to_bytes(req.into_body(), 10 * 1024 * 1024).await {
