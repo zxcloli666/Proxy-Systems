@@ -115,7 +115,7 @@ pub async fn proxy_handler(State(state): State<HandlerState>, req: Request<Body>
         Err(_) => return text_response(StatusCode::BAD_REQUEST, "Failed to read request body"),
     };
 
-    let filtered = filter_request_headers(&headers, &host);
+    let filtered = filter_request_headers(&headers);
     let req_body = if method != Method::GET && method != Method::HEAD && !body_bytes.is_empty() {
         body_bytes
     } else {
